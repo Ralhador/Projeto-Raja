@@ -85,6 +85,85 @@ function fileToDataUrl(file) {
   });
 }
 
+const MAX_VIDEO_SECONDS = 20;
+
+function getVideoDuration(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+      URL.revokeObjectURL(url);
+      resolve(video.duration);
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error(`Nao foi possivel ler o video: ${file.name}`));
+    };
+    video.src = url;
+  });
+}
+
+const MAX_FILE_MB = 25;
+const MAX_TOTAL_MB = 35;
+const BYTES_PER_MB = 1024 * 1024;
+
+async function validateMediaFiles(fileList) {
+  const files = Array.from(fileList || []);
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  if (totalBytes > MAX_TOTAL_MB * BYTES_PER_MB) {
+    const totalMb = (totalBytes / BYTES_PER_MB).toFixed(1);
+    return currentLanguage === "pt"
+      ? `Os arquivos somam ${totalMb} MB. O limite total e de ${MAX_TOTAL_MB} MB.`
+      : `The files add up to ${totalMb} MB. The total limit is ${MAX_TOTAL_MB} MB.`;
+  }
+  for (const file of files) {
+    if (file.size > MAX_FILE_MB * BYTES_PER_MB) {
+      const fileMb = (file.size / BYTES_PER_MB).toFixed(1);
+      return currentLanguage === "pt"
+        ? `O arquivo "${file.name}" tem ${fileMb} MB. O limite e de ${MAX_FILE_MB} MB por arquivo.`
+        : `The file "${file.name}" is ${fileMb} MB. The limit is ${MAX_FILE_MB} MB per file.`;
+    }
+    const isImage = file.type.startsWith("image/");
+    const isVideo = file.type.startsWith("video/");
+    if (!isImage && !isVideo) {
+      return currentLanguage === "pt"
+        ? `Arquivo nao suportado: ${file.name}. Envie apenas imagens ou videos.`
+        : `Unsupported file: ${file.name}. Please upload only images or videos.`;
+    }
+    if (isVideo) {
+      let duration;
+      try {
+        duration = await getVideoDuration(file);
+      } catch (_error) {
+        return currentLanguage === "pt"
+          ? `Nao foi possivel ler o video: ${file.name}.`
+          : `Could not read the video: ${file.name}.`;
+      }
+      if (!Number.isFinite(duration) || duration > MAX_VIDEO_SECONDS) {
+        return currentLanguage === "pt"
+          ? `O video "${file.name}" deve ter no maximo ${MAX_VIDEO_SECONDS} segundos.`
+          : `The video "${file.name}" must be at most ${MAX_VIDEO_SECONDS} seconds long.`;
+      }
+    }
+  }
+  return "";
+}
+
+async function handleMediaChange(event) {
+  const input = event.target;
+  const error = await validateMediaFiles(input.files);
+  if (error) {
+    input.value = "";
+    feedback.textContent = error;
+  } else {
+    feedback.textContent = "";
+  }
+}
+
+photoPt.addEventListener("change", handleMediaChange);
+photoEn.addEventListener("change", handleMediaChange);
+
 async function serializeFiles(fileList) {
   const files = Array.from(fileList || []);
   const serialized = await Promise.all(
@@ -245,7 +324,13 @@ form.addEventListener("submit", async (event) => {
     !photo.files?.length;
 
   if (missingRequired) {
-    feedback.textContent = "Preencha os campos obrigatorios: nome, e-mail, data, local e foto.";
+    feedback.textContent = "Preencha os campos obrigatorios: nome, e-mail, data, local e foto ou video.";
+    return;
+  }
+
+  const mediaError = await validateMediaFiles(photo.files);
+  if (mediaError) {
+    feedback.textContent = mediaError;
     return;
   }
 
